@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -207,6 +208,7 @@ func TestPlayUsesRomMFileAvailability(t *testing.T) {
 func TestProfileLinkSaveOwnershipAndRestart(t *testing.T) {
 	ctx := context.Background()
 	writes := 0
+	var failNextSave atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		user := int64(7)
@@ -230,7 +232,15 @@ func TestProfileLinkSaveOwnershipAndRestart(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			} else {
+				data, err := io.ReadAll(f)
 				f.Close()
+				if err != nil || string(data) != "actual-progress" {
+					t.Errorf("save payload changed: %q %v", data, err)
+				}
+			}
+			if failNextSave.Swap(false) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
 			}
 			fmt.Fprintf(w, `{"id":19,"rom_id":42,"user_id":%d,"emulator":%q}`, user, r.URL.Query().Get("emulator"))
 		case r.URL.Path == "/api/saves" || r.URL.Path == "/api/states" || r.URL.Path == "/api/firmware":
@@ -276,8 +286,46 @@ func TestProfileLinkSaveOwnershipAndRestart(t *testing.T) {
 	if err != nil || !result.Complete {
 		t.Fatalf("save: %+v %v", result, err)
 	}
-	if _, err = e.Upload(ctx, "user/profile-one", chunk); err != nil || writes != 1 {
-		t.Fatalf("retry duplicated upload: writes=%d %v", writes, err)
+	if result, err = e.Upload(ctx, "user/profile-one", chunk); err != nil || writes != 1 || result.Offset != len("actual-progress") || !result.Complete {
+		t.Fatalf("retry lost the receipt or duplicated upload: result=%+v writes=%d %v", result, writes, err)
+	}
+	if retained := cap(e.uploads[begin.ID].Data); retained != 0 {
+		t.Errorf("completed save retains %d payload bytes", retained)
+	}
+	for i := 0; i < 9; i++ {
+		next, err := e.Upload(ctx, "user/profile-one", UploadRequest{Session: session.ID, Kind: "saves"})
+		if err != nil {
+			t.Fatalf("completed saves blocked autosave %d: %v", i, err)
+		}
+		chunk.ID = next.ID
+		if _, err = e.Upload(ctx, "user/profile-one", chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retry, err := e.Upload(ctx, "user/profile-one", UploadRequest{Session: session.ID, Kind: "saves"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk.ID = retry.ID
+	failNextSave.Store(true)
+	if _, err = e.Upload(ctx, "user/profile-one", chunk); err == nil {
+		t.Fatal("failed save was acknowledged")
+	}
+	if result, err = e.Upload(ctx, "user/profile-one", chunk); err != nil || !result.Complete || result.Offset != len("actual-progress") {
+		t.Fatalf("failed save could not retry its retained chunks: %+v %v", result, err)
+	}
+	for i := 0; i < 8; i++ {
+		if _, err = e.Upload(ctx, "user/profile-one", UploadRequest{Session: session.ID, Kind: "saves"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = e.Upload(ctx, "user/profile-one", UploadRequest{Session: session.ID, Kind: "saves"}); err == nil {
+		t.Fatal("unfinished uploads bypassed the pending limit")
+	}
+	chunk.ID = begin.ID
+	before := writes
+	if result, err = e.Upload(ctx, "user/profile-one", chunk); err != nil || !result.Complete || result.Offset != len("actual-progress") || writes != before {
+		t.Fatalf("a full pending queue lost an older receipt: %+v %v", result, err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(dir, "links.json"))
 	if strings.Contains(string(raw), "player-one-token") {

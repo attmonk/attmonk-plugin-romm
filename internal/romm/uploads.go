@@ -14,6 +14,7 @@ import (
 
 const maxUpload = 128 << 20
 const maxChunk = 512 << 10
+const maxUploadReceipts = 1024
 
 type Upload struct {
 	Owner, Session, Kind string
@@ -21,7 +22,7 @@ type Upload struct {
 	Expires              time.Time
 	Busy                 bool
 	Done                 bool
-	Result               Asset
+	Size                 int
 }
 type UploadRequest struct {
 	ID      string `json:"id"`
@@ -47,13 +48,25 @@ func (e *Engine) Upload(ctx context.Context, owner string, in UploadRequest) (Up
 		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		now := time.Now()
+		pending := 0
+		oldestReceipt := ""
 		for k, u := range e.uploads {
-			if time.Now().After(u.Expires) && !u.Busy {
+			if now.After(u.Expires) && !u.Busy {
 				delete(e.uploads, k)
+				continue
+			}
+			if !u.Done {
+				pending++
+			} else if oldestReceipt == "" || u.Expires.Before(e.uploads[oldestReceipt].Expires) {
+				oldestReceipt = k
 			}
 		}
-		if len(e.uploads) >= 8 {
+		if pending >= 8 {
 			return UploadResult{}, errors.New("Too many pending uploads; retry shortly")
+		}
+		if len(e.uploads) >= maxUploadReceipts {
+			delete(e.uploads, oldestReceipt)
 		}
 		id := randomID()
 		e.uploads[id] = &Upload{Owner: owner, Session: in.Session, Kind: in.Kind, Expires: time.Now().Add(10 * time.Minute)}
@@ -77,7 +90,7 @@ func (e *Engine) Upload(ctx context.Context, owner string, in UploadRequest) (Up
 		return UploadResult{}, ErrChanged
 	}
 	if u.Done {
-		out := UploadResult{ID: in.ID, Offset: len(u.Data), Complete: true}
+		out := UploadResult{ID: in.ID, Offset: u.Size, Complete: true}
 		e.mu.Unlock()
 		return out, nil
 	}
@@ -115,11 +128,10 @@ func (e *Engine) Upload(ctx context.Context, owner string, in UploadRequest) (Up
 		return out, errors.New("Empty save")
 	}
 	u.Busy = true
-	payload := append([]byte(nil), u.Data...)
+	payload := u.Data // Busy prevents chunks from changing the payload during the request.
 	kind := u.Kind
 	e.mu.Unlock()
-	// Build only server-chosen multipart names and targets. The session pins the
-	// RomM user, ROM and emulator version; browser input cannot change ownership.
+	// The session fixes ownership, target and multipart filename.
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	field, extension := "saveFile", "srm"
@@ -156,10 +168,9 @@ func (e *Engine) Upload(ctx context.Context, owner string, in UploadRequest) (Up
 		return out, err
 	}
 	u.Done = true
-	u.Result = result
+	u.Size = len(u.Data)
+	u.Data = nil
 	out.Complete = true
-	// Keep a compact receipt so retrying the final chunk never creates a second
-	// remote asset; the byte count is returned to the caller for acknowledgement.
 	if current, ok := e.sessions[s.ID]; ok {
 		if kind == "saves" {
 			current.SaveID = result.ID
