@@ -142,3 +142,7 @@ Release assets and catalog entries are published by the workflows in
 Server installation and account linking are separate from publishing a release.
 
 See [THIRD_PARTY.md](THIRD_PARTY.md) for runtime and core license/source details.
+
+## Runtime lifecycle
+
+RomM stays running to preserve active game sessions and its loopback asset relay during idle periods. Large assets and game streams require the ATTMonk Silo stream relay. Account links and saved progress retain their existing account/profile storage scope.

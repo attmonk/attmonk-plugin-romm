@@ -3,6 +3,7 @@
   "version": "0.8.1",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
+  "stay_running": true,
   "supported_platforms": [
     {
       "os": "darwin",
@@ -2978,7 +2979,8 @@
   ],
   "metadata": {
     "display_name": "RomM for Silo",
-    "summary": "Your RomM collection, with browser play and personal saves."
+    "summary": "Your RomM collection, with browser play and personal saves.",
+    "configuration_check": true
   },
   "presentation": {
     "display_name": "RomM for Silo",

@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"google.golang.org/protobuf/types/known/structpb"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -101,5 +103,33 @@ func TestPackagedLargeCoreDelivery(t *testing.T) {
 	denied, _ := server.Handle(context.Background(), request)
 	if denied.GetStatusCode() != 401 {
 		t.Fatal("large core relay granted without profile identity")
+	}
+}
+
+func TestConfigurationCheckUsesStagedServerHeartbeat(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		ok         bool
+	}{
+		{"RomM", `{"SYSTEM":{"VERSION":"5.0.0"}}`, 200, true},
+		{"other service", `{"status":"ok"}`, 200, false},
+		{"unavailable", `{}`, 503, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/romm/api/heartbeat" || r.Header.Get("Authorization") != "" {
+					t.Errorf("unexpected probe: %s", r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			defer upstream.Close()
+			value, _ := structpb.NewStruct(map[string]any{"url": upstream.URL + "/romm"})
+			result, err := (&configurationChecks{}).TestConfiguration(t.Context(), &pluginv1.TestConfigurationRequest{Config: []*pluginv1.ConfigEntry{{Key: "connection", Value: value}}})
+			if err != nil || result.GetOk() != tc.ok || (!tc.ok && result.GetMessage() == "") {
+				t.Fatalf("check: %v %v", result, err)
+			}
+		})
 	}
 }

@@ -3,12 +3,10 @@ package main
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
-	"errors"
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 	publicmanifest "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/manifest"
 	sdkruntime "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/runtime"
-	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/runtimedefault"
+
 	pluginimpl "github.com/attmonk/attmonk-plugin-romm/internal/plugin"
 	"github.com/attmonk/attmonk-plugin-romm/internal/romm"
 	"os"
@@ -27,7 +25,7 @@ func main() {
 		panic(err)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "manifest" {
-		sdkruntime.ServeManifestWithOptions(manifestJSON, buildVersion, sdkruntime.CapabilityServers{Runtime: &runtimedefault.Server{}})
+		sdkruntime.ServeManifestWithOptions(manifestJSON, buildVersion, sdkruntime.CapabilityServers{}, sdkruntime.WithConfigurationChecks(&configurationChecks{}))
 		return
 	}
 	dir := os.Getenv("ROMM_DATA_DIR")
@@ -40,20 +38,16 @@ func main() {
 	}
 	server := &pluginimpl.Server{Engine: engine}
 	defer server.Close()
-	sdkruntime.ServeManifestWithOptions(manifestJSON, buildVersion, sdkruntime.CapabilityServers{HttpRoutes: server}, sdkruntime.WithConfigure(func(_ context.Context, entries []*pluginv1.ConfigEntry) error {
-		base := ""
-		for _, entry := range entries {
-			if entry.GetKey() == "connection" {
-				var cfg struct {
-					URL string `json:"url"`
-				}
-				b, err := json.Marshal(entry.GetValue().AsMap())
-				if err != nil || json.Unmarshal(b, &cfg) != nil {
-					return errors.New("Invalid RomM connection settings")
-				}
-				base = cfg.URL
+	sdkruntime.ServeManifestWithOptions(manifestJSON, buildVersion, sdkruntime.CapabilityServers{HttpRoutes: server},
+		sdkruntime.WithConfigurationChecks(&configurationChecks{}),
+		sdkruntime.WithConfigure(func(_ context.Context, entries []*pluginv1.ConfigEntry) error {
+			base, err := connectionURL(entries)
+			if err != nil {
+				return err
 			}
-		}
-		return engine.Configure(base)
-	}))
+			// Invalid saved settings must not prevent a fresh process from
+			// serving setup and staged configuration checks.
+			_ = engine.Configure(base)
+			return nil
+		}))
 }
