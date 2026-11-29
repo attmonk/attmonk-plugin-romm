@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
+	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/httproute"
 	"github.com/attmonk/attmonk-plugin-romm/internal/romm"
 	"html"
 	"io"
@@ -47,11 +48,12 @@ func header(r *pluginv1.HandleHTTPRequest, key string) string {
 	return ""
 }
 func owner(r *pluginv1.HandleHTTPRequest) (string, error) {
-	user, profile := header(r, "X-Silo-User-Id"), header(r, "X-Silo-Profile-Id")
-	if user == "" || profile == "" || len(user) > 128 || len(profile) > 128 {
+	viewer, signedIn := httproute.ViewerOf(r)
+	if !signedIn || viewer.ProfileID == "" || len(viewer.ProfileID) > 128 {
 		return "", errors.New("Select a Silo profile to open Games")
 	}
-	b, _ := json.Marshal([]string{user, profile})
+	// Preserve the existing account/profile storage key byte for byte.
+	b, _ := json.Marshal([]string{header(r, httproute.HeaderUserID), header(r, httproute.HeaderProfileID)})
 	return string(b), nil
 }
 func query(r *pluginv1.HandleHTTPRequest, key string) string {
