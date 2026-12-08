@@ -2,7 +2,7 @@
 
 Browse and play your RomM library in the ATTMonk Silo fork. EmulatorJS 4.2.3,
 cores and platform illustrations are bundled; games, artwork and firmware come
-from your RomM server. Builds use Silo Plugin SDK v0.38.0.
+from your RomM server. Builds use Silo Plugin SDK v0.40.0.
 
 ## Setup
 
