@@ -37,13 +37,6 @@
       "navigation_kind": "user"
     },
     {
-      "id": "romm-1",
-      "method": "GET",
-      "path": "/romm/",
-      "access": "authenticated",
-      "navigable": false
-    },
-    {
       "id": "romm-2",
       "method": "GET",
       "path": "/romm/play",
